@@ -21,6 +21,15 @@ export type ApiTask = {
   assignee?: ApiUser | null;
 };
 
+export type ApiComment = {
+  id: string;
+  taskId: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+  author: ApiUser;
+};
+
 export type ApiProjectMember = {
   id: string;
   role: Role;
@@ -47,3 +56,17 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
 };
 
 export const STATUS_ORDER: TaskStatus[] = ["todo", "in_progress", "review", "done"];
+
+export type ApiAirtableExportResult = {
+  projectId: string;
+  projectName: string;
+  tableName: string;
+  total: number;
+  created: number;
+  updated: number;
+  failed: number;
+  results: Array<
+    | { taskId: string; ok: true; created: boolean; recordId: string }
+    | { taskId: string; ok: false; error: string }
+  >;
+};

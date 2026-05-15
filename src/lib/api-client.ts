@@ -39,10 +39,21 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   const res = await fetch(path, { ...options, headers });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      const preview = text.startsWith("<!DOCTYPE") ? "server returned HTML (check API route or DB migration)" : text.slice(0, 120);
+      throw new Error(`invalid JSON response (${res.status}): ${preview}`);
+    }
+  }
 
   if (!res.ok) {
-    const message = (data && (data.error as string)) || `request failed (${res.status})`;
+    const message =
+      (data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string"
+        ? (data as { error: string }).error
+        : null) || `request failed (${res.status})`;
     throw new Error(message);
   }
   return data as T;

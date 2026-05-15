@@ -4,11 +4,11 @@ import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, getToken } from "@/lib/api-client";
+import { apiFetch, getStoredUser, getToken } from "@/lib/api-client";
 import { Header } from "@/components/Header";
 import { StatusColumn } from "@/components/StatusColumn";
 import { TaskDetail } from "@/components/TaskDetail";
-import type { ApiProjectDetail, ApiTask, TaskStatus } from "@/types";
+import type { ApiAirtableExportResult, ApiProjectDetail, ApiTask, Role, TaskStatus } from "@/types";
 import { STATUS_ORDER } from "@/types";
 
 type PageProps = { params: Promise<{ id: string }> };
@@ -22,6 +22,7 @@ export default function ProjectPage({ params }: PageProps) {
   const [newTitle, setNewTitle] = useState("");
   const [newColumn, setNewColumn] = useState<TaskStatus>("todo");
   const [error, setError] = useState<string | null>(null);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getToken()) router.replace("/login");
@@ -45,7 +46,25 @@ export default function ProjectPage({ params }: PageProps) {
     onError: (err) => setError(err instanceof Error ? err.message : "create failed"),
   });
 
+  const exportToAirtable = useMutation({
+    mutationFn: () =>
+      apiFetch<ApiAirtableExportResult>(`/api/projects/${id}/export/airtable`, {
+        method: "POST",
+      }),
+    onSuccess: (result) => {
+      setExportMessage(
+        `Exported to Airtable (${result.tableName}): ${result.created} created, ${result.updated} updated` +
+          (result.failed > 0 ? `, ${result.failed} failed` : ""),
+      );
+    },
+    onError: (err) =>
+      setExportMessage(err instanceof Error ? err.message : "export failed"),
+  });
+
   const project = data?.project;
+  const currentUserRole: Role | null =
+    project?.memberships.find((m) => m.user.id === getStoredUser()?.id)?.role ?? null;
+  const canExport = currentUserRole === "admin" || currentUserRole === "member";
   const tasksByStatus: Record<TaskStatus, ApiTask[]> = {
     todo: [],
     in_progress: [],
@@ -79,7 +98,7 @@ export default function ProjectPage({ params }: PageProps) {
 
         {project && (
           <>
-            <div className="flex items-start justify-between mt-4 mb-8">
+            <div className="flex items-start justify-between gap-4 mt-4 mb-4">
               <div>
                 <h1 className="text-2xl font-semibold">{project.name}</h1>
                 {project.description && (
@@ -91,7 +110,28 @@ export default function ProjectPage({ params }: PageProps) {
                   owner: {project.owner.name} · {project.memberships.length} members
                 </p>
               </div>
+              {canExport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMessage(null);
+                    exportToAirtable.mutate();
+                  }}
+                  disabled={exportToAirtable.isPending}
+                  className="shrink-0 text-sm px-4 py-2 rounded-md border border-border hover:border-accent disabled:opacity-50"
+                >
+                  {exportToAirtable.isPending ? "exporting…" : "export to airtable"}
+                </button>
+              )}
             </div>
+            {exportMessage && (
+              <p
+                className={`text-sm mb-6 ${exportMessage.toLowerCase().includes("fail") || exportMessage.includes("not configured") ? "text-red-400" : "text-muted"}`}
+                role="status"
+              >
+                {exportMessage}
+              </p>
+            )}
 
             <section className="bg-surface border border-border rounded-lg p-4 mb-6">
               <h2 className="text-sm font-medium mb-3">add a task</h2>
@@ -173,6 +213,7 @@ export default function ProjectPage({ params }: PageProps) {
           task={activeTask}
           projectId={id}
           members={project.memberships}
+          currentUserRole={currentUserRole}
           onClose={() => setActiveTask(null)}
         />
       )}

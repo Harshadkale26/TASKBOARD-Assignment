@@ -1,25 +1,42 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api-client";
-import type { ApiTask, ApiProjectMember, TaskStatus } from "@/types";
+import type { ApiTask, ApiProjectMember, ApiComment, Role, TaskStatus } from "@/types";
 import { STATUS_LABELS, STATUS_ORDER } from "@/types";
 
 type Props = {
   task: ApiTask;
   projectId: string;
   members: ApiProjectMember[];
+  currentUserRole: Role | null;
   onClose: () => void;
 };
 
-export function TaskDetail({ task, projectId, members, onClose }: Props) {
+function formatWhen(iso: string) {
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+export function TaskDetail({ task, projectId, members, currentUserRole, onClose }: Props) {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description ?? "");
   const [status, setStatus] = useState<TaskStatus>(task.status);
   const [assigneeId, setAssigneeId] = useState<string>(task.assigneeId ?? "");
+  const [commentBody, setCommentBody] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [commentError, setCommentError] = useState<string | null>(null);
+
+  const canPostComments = currentUserRole === "admin" || currentUserRole === "member";
+
+  const { data: commentsData, isLoading: commentsLoading } = useQuery({
+    queryKey: ["task-comments", task.id],
+    queryFn: () => apiFetch<{ comments: ApiComment[] }>(`/api/tasks/${task.id}/comments`),
+  });
 
   const updateTask = useMutation({
     mutationFn: (input: Partial<ApiTask>) =>
@@ -44,6 +61,21 @@ export function TaskDetail({ task, projectId, members, onClose }: Props) {
     onError: (err) => setError(err instanceof Error ? err.message : "delete failed"),
   });
 
+  const postComment = useMutation({
+    mutationFn: (body: string) =>
+      apiFetch<{ comment: ApiComment }>(`/api/tasks/${task.id}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
+    onSuccess: () => {
+      setCommentBody("");
+      setCommentError(null);
+      queryClient.invalidateQueries({ queryKey: ["task-comments", task.id] });
+    },
+    onError: (err) =>
+      setCommentError(err instanceof Error ? err.message : "failed to post comment"),
+  });
+
   function onSave() {
     setError(null);
     updateTask.mutate({
@@ -54,13 +86,15 @@ export function TaskDetail({ task, projectId, members, onClose }: Props) {
     });
   }
 
+  const comments = commentsData?.comments ?? [];
+
   return (
     <div
       className="fixed inset-0 bg-black/60 flex items-center justify-center px-4 z-50"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl bg-surface border border-border rounded-lg p-6"
+        className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-surface border border-border rounded-lg p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
@@ -122,6 +156,67 @@ export function TaskDetail({ task, projectId, members, onClose }: Props) {
             </select>
           </label>
         </div>
+
+        <section className="border-t border-border pt-4 mb-4">
+          <h3 className="text-sm font-medium mb-3">comments</h3>
+
+          {commentsLoading && <p className="text-xs text-muted">loading comments…</p>}
+
+          {!commentsLoading && comments.length === 0 && (
+            <p className="text-xs text-muted mb-3">no comments yet</p>
+          )}
+
+          <ul className="space-y-3 mb-4">
+            {comments.map((c) => (
+              <li
+                key={c.id}
+                className="rounded-md bg-bg border border-border px-3 py-2 text-sm"
+              >
+                <div className="flex items-baseline justify-between gap-2 mb-1">
+                  <span className="font-medium">{c.author.name}</span>
+                  <time className="text-xs text-muted shrink-0" dateTime={c.createdAt}>
+                    {formatWhen(c.createdAt)}
+                  </time>
+                </div>
+                <p className="text-muted whitespace-pre-wrap">{c.body}</p>
+              </li>
+            ))}
+          </ul>
+
+          {canPostComments ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = commentBody.trim();
+                if (!trimmed) return;
+                setCommentError(null);
+                postComment.mutate(trimmed);
+              }}
+            >
+              <textarea
+                value={commentBody}
+                onChange={(e) => setCommentBody(e.target.value)}
+                rows={2}
+                placeholder="add a comment…"
+                className="block w-full rounded-md bg-bg border border-border px-3 py-2 text-sm focus:border-accent focus:outline-none"
+              />
+              {commentError && (
+                <p className="text-sm text-red-400 mt-1" role="alert">
+                  {commentError}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={postComment.isPending || !commentBody.trim()}
+                className="mt-2 text-sm px-3 py-1.5 rounded-md bg-accent text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {postComment.isPending ? "posting…" : "post comment"}
+              </button>
+            </form>
+          ) : (
+            <p className="text-xs text-muted">viewers can read comments but cannot post</p>
+          )}
+        </section>
 
         {error && (
           <p className="text-sm text-red-400 mb-3" role="alert">
